@@ -1,0 +1,483 @@
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local pg = player:WaitForChild("PlayerGui")
+
+local old = pg:FindFirstChild("EggRarityStealGUI")
+if old then old:Destroy() end
+
+local net = RS.Packages.Networking
+local carry = net:WaitForChild("RF/EggWorld/AskFieldEggCarry")
+local Assets = require(RS.Data.Assets)
+
+local tiers = {
+    "Any Rarity", "Common", "Uncommon", "Rare",
+    "SuperRare", "Epic", "Legendary", "Mythic",
+    "Secret", "Cosmic", "Divine", "BrainrotGod",
+    "LightDark", "Rainbow", "Titan", "Eternal",
+    "Limited", "Transcendent"
+}
+
+local selected = 1
+local tweenSpeed = 85
+local walkSpeed = 500
+local speedBoost = false
+local farming = false
+local busy = false
+local home = nil
+local currentTween = nil
+
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "EggRarityStealGUI"
+gui.ResetOnSpawn = false
+gui.Parent = pg
+
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.fromOffset(320, 325)
+frame.Position = UDim2.new(0, 25, 0.3, 0)
+frame.BackgroundColor3 = Color3.fromRGB(25, 27, 35)
+frame.BorderSizePixel = 0
+frame.Active = true
+
+local corner = Instance.new("UICorner", frame)
+corner.CornerRadius = UDim.new(0, 10)
+
+local stroke = Instance.new("UIStroke", frame)
+stroke.Color = Color3.fromRGB(90, 150, 255)
+stroke.Thickness = 1.5
+
+local function label(txt, pos, size)
+    local x = Instance.new("TextLabel", frame)
+    x.BackgroundTransparency = 1
+    x.Text = txt
+    x.Position = pos
+    x.Size = size
+    x.Font = Enum.Font.GothamBold
+    x.TextSize = 13
+    x.TextColor3 = Color3.fromRGB(240, 242, 250)
+    x.TextXAlignment = Enum.TextXAlignment.Left
+    return x
+end
+
+-- Draggable title bar
+local titleBar = Instance.new("TextButton", frame)
+titleBar.Text = "EGG AUTO STEAL  •  DRAG HERE"
+titleBar.Position = UDim2.fromOffset(10, 5)
+titleBar.Size = UDim2.new(1, -50, 0, 28)
+titleBar.BackgroundTransparency = 1
+titleBar.TextColor3 = Color3.fromRGB(240, 242, 250)
+titleBar.Font = Enum.Font.GothamBold
+titleBar.TextSize = 14
+titleBar.TextXAlignment = Enum.TextXAlignment.Left
+titleBar.Active = true
+
+local close = Instance.new("TextButton", frame)
+close.Text = "X"
+close.Position = UDim2.new(1, -34, 0, 7)
+close.Size = UDim2.fromOffset(25, 24)
+close.BackgroundColor3 = Color3.fromRGB(160, 55, 65)
+close.TextColor3 = Color3.new(1, 1, 1)
+close.Font = Enum.Font.GothamBold
+close.TextSize = 13
+
+local dragging = false
+local dragStart, startPos
+
+titleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPos = frame.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and (
+        input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch
+    ) then
+        local delta = input.Position - dragStart
+        frame.Position = UDim2.new(
+            startPos.X.Scale,
+            startPos.X.Offset + delta.X,
+            startPos.Y.Scale,
+            startPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+local function button(txt, y, color)
+    local b = Instance.new("TextButton", frame)
+    b.Position = UDim2.fromOffset(14, y)
+    b.Size = UDim2.fromOffset(292, 32)
+    b.BackgroundColor3 = color
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    b.Text = txt
+
+    local c = Instance.new("UICorner", b)
+    c.CornerRadius = UDim.new(0, 7)
+    return b
+end
+
+local rarityBtn = button(
+    "Rarity: Any Rarity (click to cycle)",
+    40,
+    Color3.fromRGB(65, 85, 130)
+)
+
+label("WalkSpeed boost (16-500)",
+    UDim2.fromOffset(14, 78),
+    UDim2.fromOffset(175, 22))
+
+local walkBox = Instance.new("TextBox", frame)
+walkBox.Position = UDim2.fromOffset(210, 76)
+walkBox.Size = UDim2.fromOffset(96, 27)
+walkBox.BackgroundColor3 = Color3.fromRGB(43, 47, 60)
+walkBox.TextColor3 = Color3.new(1, 1, 1)
+walkBox.Font = Enum.Font.Gotham
+walkBox.TextSize = 13
+walkBox.Text = tostring(walkSpeed)
+walkBox.ClearTextOnFocus = false
+
+local speedBtn = button(
+    "Enable WalkSpeed Boost", 110,
+    Color3.fromRGB(35, 115, 155)
+)
+
+local resetBtn = button(
+    "Reset WalkSpeed to 16", 147,
+    Color3.fromRGB(75, 75, 90)
+)
+
+label("Tween speed (5-300 studs/sec)",
+    UDim2.fromOffset(14, 185),
+    UDim2.fromOffset(190, 22))
+
+local tweenBox = Instance.new("TextBox", frame)
+tweenBox.Position = UDim2.fromOffset(210, 182)
+tweenBox.Size = UDim2.fromOffset(96, 27)
+tweenBox.BackgroundColor3 = Color3.fromRGB(43, 47, 60)
+tweenBox.TextColor3 = Color3.new(1, 1, 1)
+tweenBox.Font = Enum.Font.Gotham
+tweenBox.TextSize = 13
+tweenBox.Text = tostring(tweenSpeed)
+tweenBox.ClearTextOnFocus = false
+
+local homeBtn = button(
+    "Set Home / Return Point", 219,
+    Color3.fromRGB(65, 90, 75)
+)
+
+local farmBtn = button(
+    "Start Auto Steal", 256,
+    Color3.fromRGB(35, 135, 85)
+)
+
+local status = label(
+    "Status: idle",
+    UDim2.fromOffset(14, 292),
+    UDim2.fromOffset(292, 24)
+)
+status.TextSize = 11
+status.TextColor3 = Color3.fromRGB(170, 205, 255)
+
+local function setStatus(t)
+    status.Text = "Status: " .. t
+end
+
+-- WalkSpeed boost
+local function applyWalkSpeed()
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+    if hum then
+        hum.WalkSpeed = speedBoost and walkSpeed or 16
+    end
+end
+
+walkBox.FocusLost:Connect(function()
+    local n = tonumber(walkBox.Text)
+
+    if n and n >= 16 and n <= 500 then
+        walkSpeed = n
+        walkBox.Text = tostring(walkSpeed)
+
+        if speedBoost then
+            applyWalkSpeed()
+        end
+
+        setStatus("WalkSpeed set to " .. walkSpeed)
+    else
+        walkBox.Text = tostring(walkSpeed)
+        setStatus("WalkSpeed must be 16-500")
+    end
+end)
+
+speedBtn.MouseButton1Click:Connect(function()
+    speedBoost = not speedBoost
+
+    speedBtn.Text = speedBoost
+        and "Disable WalkSpeed Boost"
+        or "Enable WalkSpeed Boost"
+
+    speedBtn.BackgroundColor3 = speedBoost
+        and Color3.fromRGB(160, 75, 65)
+        or Color3.fromRGB(35, 115, 155)
+
+    applyWalkSpeed()
+    setStatus(speedBoost and
+        ("WalkSpeed boost ON: " .. walkSpeed)
+        or "WalkSpeed boost OFF")
+end)
+
+resetBtn.MouseButton1Click:Connect(function()
+    speedBoost = false
+    walkSpeed = 16
+    walkBox.Text = "16"
+    speedBtn.Text = "Enable WalkSpeed Boost"
+    speedBtn.BackgroundColor3 = Color3.fromRGB(35, 115, 155)
+    applyWalkSpeed()
+    setStatus("WalkSpeed reset to 16")
+end)
+
+local speedConnection = RunService.Heartbeat:Connect(function()
+    if speedBoost then
+        local char = player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+        if hum and hum.WalkSpeed ~= walkSpeed then
+            hum.WalkSpeed = walkSpeed
+        end
+    end
+end)
+
+-- Rarity selector
+rarityBtn.MouseButton1Click:Connect(function()
+    selected = selected % #tiers + 1
+    rarityBtn.Text = "Rarity: " .. tiers[selected]
+        .. " (click to cycle)"
+end)
+
+-- Tween speed
+tweenBox.FocusLost:Connect(function()
+    local n = tonumber(tweenBox.Text)
+
+    if n and n >= 5 and n <= 300 then
+        tweenSpeed = n
+        tweenBox.Text = tostring(tweenSpeed)
+        setStatus("tween speed set to " .. tweenSpeed)
+    else
+        tweenBox.Text = tostring(tweenSpeed)
+        setStatus("tween speed must be 5-300")
+    end
+end)
+
+-- Home position
+homeBtn.MouseButton1Click:Connect(function()
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+
+    if root then
+        home = root.CFrame
+        setStatus("home point saved")
+    else
+        setStatus("character not ready")
+    end
+end)
+
+-- Rarity lookup
+local function rarityOf(model)
+    local baked = model:GetAttribute("UG_REPLAY_BAKED_ID")
+
+    if type(baked) ~= "string" then
+        return nil
+    end
+
+    local assetName = baked:match("([^/]+)$")
+    local config = assetName and Assets.Directory[assetName]
+
+    return config and config.Rarity
+        and config.Rarity._id or nil
+end
+
+local function partOf(model)
+    return model.PrimaryPart
+        or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- Find matching egg
+local function nearestEgg()
+    local folder = workspace:FindFirstChild("AreaEggSlotsClient")
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+
+    if not folder or not root then
+        return nil
+    end
+
+    local best, bestD = nil, math.huge
+
+    for _, m in ipairs(folder:GetChildren()) do
+        if m:IsA("Model") then
+            local rarity = rarityOf(m)
+            local p = partOf(m)
+
+            local matches =
+                (tiers[selected] == "Any Rarity" and rarity ~= nil)
+                or rarity == tiers[selected]
+
+            if matches and p then
+                local d = (p.Position - root.Position).Magnitude
+
+                if d < bestD and d < 250 then
+                    best = m
+                    bestD = d
+                end
+            end
+        end
+    end
+
+    return best
+end
+
+-- Tween movement
+local function tweenTo(cf)
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+
+    if not root then
+        return false
+    end
+
+    if currentTween then
+        pcall(function()
+            currentTween:Cancel()
+        end)
+    end
+
+    local duration = math.max(
+        0.15,
+        (root.Position - cf.Position).Magnitude / math.max(tweenSpeed, 5)
+    )
+
+    currentTween = TweenService:Create(
+        root,
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        {CFrame = cf}
+    )
+
+    currentTween:Play()
+
+    return currentTween.Completed:Wait()
+        == Enum.PlaybackState.Completed
+end
+
+-- Auto steal
+local function farmLoop()
+    while farming do
+        if not busy then
+            busy = true
+
+            local egg = nearestEgg()
+
+            if egg then
+                local p = partOf(egg)
+
+                if p then
+                    local eggUid = egg.Name
+                    setStatus("moving to " .. tiers[selected] .. " egg")
+
+                    if tweenTo(p.CFrame * CFrame.new(0, 0, 5))
+                        and farming then
+
+                        setStatus("requesting pickup")
+
+                        local ok, result = pcall(function()
+                            return carry:InvokeServer({
+                                Uid = eggUid
+                            })
+                        end)
+
+                        if ok and result == true then
+                            setStatus(
+                                "picked up " .. (rarityOf(egg) or "egg")
+                            )
+
+                            if home and farming then
+                                tweenTo(home)
+                            end
+                        elseif ok then
+                            setStatus("pickup rejected; retrying")
+                        else
+                            setStatus("pickup request error")
+                        end
+                    end
+                end
+            else
+                setStatus("waiting for " .. tiers[selected] .. " egg")
+            end
+
+            busy = false
+        end
+
+        task.wait(1)
+    end
+
+    busy = false
+end
+
+farmBtn.MouseButton1Click:Connect(function()
+    farming = not farming
+
+    farmBtn.Text = farming
+        and "Stop Auto Steal"
+        or "Start Auto Steal"
+
+    farmBtn.BackgroundColor3 = farming
+        and Color3.fromRGB(160, 65, 65)
+        or Color3.fromRGB(35, 135, 85)
+
+    if farming then
+        task.spawn(farmLoop)
+        setStatus("running — " .. tiers[selected])
+    else
+        if currentTween then
+            pcall(function()
+                currentTween:Cancel()
+            end)
+        end
+
+        setStatus("stopped")
+    end
+end)
+
+close.MouseButton1Click:Connect(function()
+    farming = false
+    speedBoost = false
+
+    if currentTween then
+        pcall(function()
+            currentTween:Cancel()
+        end)
+    end
+
+    speedConnection:Disconnect()
+    gui:Destroy()
+end)
+
+print("[SN] Rarity auto-steal + WalkSpeed boost + tween speed + draggable GUI loaded")
